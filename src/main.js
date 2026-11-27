@@ -1,6 +1,7 @@
 import { PitchGraph } from './graph.js';
 import { freqToMidi, midiToFreq, noteName } from './notes.js';
 import { createYinDetector } from './pitch.js';
+import { PitchTracker } from './tracker.js';
 import { VERSION } from './version.js';
 
 const FFT_SIZE = 2048;
@@ -10,8 +11,10 @@ const IDLE_AFTER_MS = 400;
 const CENTS_STEP = 5;      // one LED per 5 cents, −50 … +50
 const LEVEL_STEP = 5;      // one LED per 5 dB, −80 … 0 dB
 const LEVEL_FLOOR = -80;
+const NOTE_HYSTERESIS = 0.15; // semitones past the midpoint before the shown note changes
+const HIGHPASS_HZ = 40;       // cuts rumble and DC below the lowest note we look for
 const SETTINGS_KEY = 'pitcher.settings';
-const DEFAULTS = { autoRange: true, low: 36, high: 84, window: 10, gate: -50, deviceId: '' };
+const DEFAULTS = { autoRange: true, low: 36, high: 84, window: 10, gate: -50, smooth: 60, deviceId: '' };
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -25,6 +28,8 @@ const els = {
   windowValue: $('windowValue'),
   gate: $('gate'),
   gateValue: $('gateValue'),
+  smooth: $('smooth'),
+  smoothValue: $('smoothValue'),
   levelLeds: $('levelLeds'),
   overlay: $('overlay'),
   readout: $('readout'),
@@ -43,8 +48,9 @@ const graph = new PitchGraph($('graph'));
 
 let audio = null;     // { ctx, stream, analyser, buf, detect }
 let rafId = 0;
-let recent = [];      // last raw detections, for median smoothing
+const tracker = new PitchTracker();
 let lastVoiced = 0;
+let shownNote = null; // note in the readout; changes with hysteresis
 
 // ---------------------------------------------------------------- settings
 
@@ -76,8 +82,12 @@ function applySettings() {
   els.windowValue.textContent = `${settings.window} s`;
   els.gate.value = settings.gate;
   els.gateValue.textContent = `${settings.gate} dB`;
+  els.smooth.value = settings.smooth;
+  els.smoothValue.textContent = settings.smooth ? `${settings.smooth} ms` : 'Off';
+  tracker.smoothMs = settings.smooth;
   setFill(els.window);
   setFill(els.gate);
+  setFill(els.smooth);
   graph.render();
 }
 
@@ -131,7 +141,8 @@ async function start() {
     const ctx = new AudioContext();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = FFT_SIZE;
-    ctx.createMediaStreamSource(stream).connect(analyser);
+    const highpass = new BiquadFilterNode(ctx, { type: 'highpass', frequency: HIGHPASS_HZ });
+    ctx.createMediaStreamSource(stream).connect(highpass).connect(analyser);
 
     audio = {
       ctx,
@@ -140,7 +151,8 @@ async function start() {
       buf: new Float32Array(FFT_SIZE),
       detect: createYinDetector({ sampleRate: ctx.sampleRate, bufferSize: FFT_SIZE, minFreq: 50, maxFreq: 2000 }),
     };
-    recent = [];
+    tracker.reset();
+    shownNote = null;
     graph.reset(performance.now());
     els.toggle.textContent = 'Stop';
     els.toggle.classList.add('running');
@@ -195,10 +207,10 @@ function tick() {
 
   let raw = null;
   if (open) {
-    const result = detect(buf);
+    const result = detect(buf, tracker.threshold);
     if (result) raw = freqToMidi(result.frequency);
   }
-  const midi = smooth(raw);
+  const midi = tracker.update(now, raw);
 
   graph.push(now, midi);
   graph.render();
@@ -207,28 +219,23 @@ function tick() {
   rafId = requestAnimationFrame(tick);
 }
 
-/** Median of the last three detections — kills single-frame octave jumps. */
-function smooth(raw) {
-  recent.push(raw);
-  if (recent.length > 3) recent.shift();
-  if (raw == null || recent.some((v) => v == null) || recent.length < 3) return raw;
-  return [...recent].sort((a, b) => a - b)[1];
-}
-
 function updateReadout(midi, now) {
   if (midi == null) {
     if (now - lastVoiced > IDLE_AFTER_MS && !els.readout.classList.contains('idle')) {
       els.readout.classList.add('idle');
       showCents(null);
+      shownNote = null;
     }
     return;
   }
   lastVoiced = now;
-  const nearest = Math.round(midi);
-  const cents = Math.round((midi - nearest) * 100);
+  // Keep the shown note until the pitch is clearly nearer the next one, so
+  // singing near a quarter tone doesn't flip the name back and forth.
+  if (shownNote == null || Math.abs(midi - shownNote) > 0.5 + NOTE_HYSTERESIS) shownNote = Math.round(midi);
+  const cents = Math.round((midi - shownNote) * 100);
 
   els.readout.classList.remove('idle');
-  els.note.textContent = noteName(nearest);
+  els.note.textContent = noteName(shownNote);
   els.freq.textContent = `${midiToFreq(midi).toFixed(1)} Hz`;
   els.cents.textContent = `${cents > 0 ? '+' : cents < 0 ? '−' : '±'}${Math.abs(cents)}¢`;
   showCents(cents);
@@ -247,7 +254,7 @@ function setLed(led, cls) {
 
 /** Lights the LED nearest to `cents` (null: all off), coloured by how far off it is. */
 function showCents(cents) {
-  const lit = cents == null ? -1 : centsZero + Math.round(cents / CENTS_STEP);
+  const lit = cents == null ? -1 : centsZero + Math.max(-centsZero, Math.min(centsZero, Math.round(cents / CENTS_STEP)));
   const abs = Math.abs(cents ?? 0);
   const tone = abs <= 10 ? 'good' : abs <= 25 ? 'warn' : 'bad';
   centsLeds.forEach((led, i) => setLed(led, [i === centsZero && 'center', i === lit && `on ${tone}`].filter(Boolean).join(' ')));
@@ -314,6 +321,12 @@ els.high.addEventListener('change', () => onRangeChange('high'));
 
 els.window.addEventListener('input', () => {
   settings.window = Number(els.window.value);
+  saveSettings();
+  applySettings();
+});
+
+els.smooth.addEventListener('input', () => {
+  settings.smooth = Number(els.smooth.value);
   saveSettings();
   applySettings();
 });

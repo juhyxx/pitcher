@@ -26,6 +26,7 @@ const FILES = [
   'src/version.js',
   'src/notes.js',
   'src/pitch.js',
+  'src/tracker.js',
   'src/graph.js',
   'src/main.js',
 ];

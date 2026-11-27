@@ -1,8 +1,9 @@
 /**
  * YIN fundamental-frequency estimator (de Cheveigné & Kawahara, 2002).
  *
- * Returns a function that takes a Float32Array of `bufferSize` samples and
- * yields `{ frequency, clarity }`, or `null` when no periodic signal is found.
+ * Returns a function that takes a Float32Array of `bufferSize` samples (and
+ * optionally a threshold overriding the default for that frame) and yields
+ * `{ frequency, clarity }`, or `null` when no periodic signal is found.
  */
 export function createYinDetector({
   sampleRate,
@@ -16,7 +17,7 @@ export function createYinDetector({
   const tauMax = Math.min(half - 1, Math.ceil(sampleRate / minFreq));
   const d = new Float32Array(tauMax + 2);
 
-  return function detect(buf) {
+  return function detect(buf, frameThreshold = threshold) {
     // Difference function, only over the lags we care about.
     for (let tau = 1; tau <= tauMax + 1; tau++) {
       let sum = 0;
@@ -38,7 +39,7 @@ export function createYinDetector({
     // First dip under the threshold, then walk down to its local minimum.
     let tau = -1;
     for (let t = tauMin; t <= tauMax; t++) {
-      if (d[t] < threshold) {
+      if (d[t] < frameThreshold) {
         while (t + 1 <= tauMax && d[t + 1] < d[t]) t++;
         tau = t;
         break;

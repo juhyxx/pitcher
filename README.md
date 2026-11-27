@@ -46,6 +46,10 @@ When adding a file, list it in `FILES` in `sw.js`.
   on screen falls outside it, and zooms back in once those notes scroll away. Turn it
   off to pick the lowest and highest note yourself.
 - Input device picker, time window slider (3–30 s), and a noise gate with a level meter.
+- Steady trace: a new note or a leap of more than two semitones only shows once it has
+  held for 60 ms (so octave errors, consonants and clicks are dropped), held notes keep
+  going through weak or missing frames, and the **Smooth** slider (0–300 ms) sets how much
+  jitter is filtered out. The note name only changes once you're 15¢ past the midpoint.
 - Settings are remembered in `localStorage`.
 - Look borrowed from [metronome](https://github.com/juhyxx/metronome): dark hardware panel,
   pixel font, LED meters for tuning and input level.
@@ -53,6 +57,7 @@ When adding a file, list it in `FILES` in `sw.js`.
 ## Files
 
 - `src/pitch.js`: YIN pitch detector
+- `src/tracker.js`: turns raw detections into a steady trace (confirmation, hold, smoothing)
 - `src/graph.js`: canvas renderer for the scrolling graph
 - `src/notes.js`: frequency/MIDI/note-name helpers
 - `src/main.js`: microphone setup, detection loop, UI wiring
