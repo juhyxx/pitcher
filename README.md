@@ -16,7 +16,7 @@ opening the file:
 python3 -m http.server 8000
 ```
 
-Then open <http://localhost:8000> and press **Start** (or Space). Locally the version
+Then open <http://localhost:8000> and allow the microphone. Locally the version
 is `dev` and the service worker fetches everything from the network first, so edits
 show up on reload.
 
@@ -40,6 +40,8 @@ When adding a file, list it in `FILES` in `sw.js`.
 
 ## Features
 
+- Starts listening as soon as it opens; **Stop** (or Space) pauses it. The microphone is
+  released while the page is hidden.
 - One grid line per semitone; C notes are emphasised, sharps get a shaded band.
 - Trace colour shows tuning: green within ±10¢, amber within ±25¢, red beyond.
 - **Auto range** (default) shows the octave you're singing in, grows as soon as a note

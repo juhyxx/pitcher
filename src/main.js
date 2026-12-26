@@ -48,6 +48,8 @@ const graph = new PitchGraph($('graph'));
 
 let audio = null;     // { ctx, stream, analyser, buf, detect }
 let rafId = 0;
+let starting = false;
+let paused = false;   // stopped by the user, so don't start listening by itself
 const tracker = new PitchTracker();
 let lastVoiced = 0;
 let shownNote = null; // note in the readout; changes with hysteresis
@@ -123,10 +125,12 @@ function openStream(deviceId) {
 }
 
 async function start() {
+  if (audio || starting) return;
   if (!navigator.mediaDevices?.getUserMedia) {
     showOverlay('Microphone access needs a secure context — open this page via http://localhost or https.', true);
     return;
   }
+  starting = true;
   els.toggle.disabled = true;
   try {
     let stream;
@@ -156,9 +160,14 @@ async function start() {
     graph.reset(performance.now());
     els.toggle.textContent = 'Stop';
     els.toggle.classList.add('running');
-    showOverlay(null);
+    // Without a gesture the browser may keep the context suspended; wake() resumes it.
+    ctx.onstatechange = () => {
+      if (audio?.ctx === ctx) showOverlay(ctx.state === 'running' ? null : 'Click or press any key to start listening.');
+    };
+    ctx.onstatechange();
     rafId = requestAnimationFrame(tick);
-    await refreshDevices(); // labels become available once permission is granted
+    if (document.hidden) stop(); // hidden while the microphone was opening
+    refreshDevices(); // labels become available once permission is granted
   } catch (err) {
     stop();
     showOverlay(
@@ -168,6 +177,7 @@ async function start() {
       true,
     );
   } finally {
+    starting = false;
     els.toggle.disabled = false;
   }
 }
@@ -294,7 +304,27 @@ function onRangeChange(changed) {
   applySettings();
 }
 
-els.toggle.addEventListener('click', () => (audio ? stop() : start()));
+function toggle() {
+  if (starting) return;
+  paused = !!audio;
+  if (audio) stop();
+  else start();
+}
+
+els.toggle.addEventListener('click', toggle);
+
+// Listening starts by itself (see the end of the file); this wakes a context the browser suspended.
+function wake() {
+  if (audio && audio.ctx.state !== 'running') audio.ctx.resume();
+}
+document.addEventListener('pointerdown', wake);
+document.addEventListener('keydown', wake);
+
+// Release the microphone while the page is hidden.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stop();
+  else if (!paused) start();
+});
 
 els.device.addEventListener('change', () => {
   settings.deviceId = els.device.value;
@@ -340,7 +370,8 @@ els.gate.addEventListener('input', () => {
 document.addEventListener('keydown', (e) => {
   if (e.code !== 'Space' || e.target.closest('select, input, button')) return;
   e.preventDefault();
-  audio ? stop() : start();
+  if (e.repeat || (audio && audio.ctx.state !== 'running')) return; // wake() handles a suspended context
+  toggle();
 });
 
 navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
@@ -351,6 +382,7 @@ fillNoteSelects();
 applySettings();
 showCents(null);
 refreshDevices();
+if (!document.hidden) start();
 // The canvas only uses the pixel font once it has loaded.
 document.fonts?.load('10px Silkscreen').then(() => graph.render());
 
